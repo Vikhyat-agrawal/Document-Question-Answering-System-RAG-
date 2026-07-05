@@ -1,30 +1,30 @@
 # Document Question Answering System using RAG
 
-This project is a compact example of a document question answering system built with Retrieval-Augmented Generation (RAG). It searches through academic documents, pulls out the most relevant passages, and uses that context to produce a response.
+This repository shows a simple way to build a document-based question answering system with Retrieval-Augmented Generation. It looks through academic papers, picks out the most relevant passages, and uses them as supporting context for answering a query.
 
-The workflow is designed to stay lightweight and fully offline. Instead of depending on large external services, it uses a local TF-IDF index, which keeps the setup simple and easy to run.
+The design stays lightweight and works offline by relying on a local TF-IDF index rather than external APIs.
 
 ## What this project does
 
-This project can:
+The workflow in this project can:
 
 - read documents from the folder data/open_ragbench/pdf/arxiv/corpus
-- break long documents into smaller overlapping segments
-- store those segments in a local search index
-- find the most relevant pieces of text for a question
-- generate answers that are grounded in the retrieved content
+- break long texts into smaller, overlapping chunks
+- save those chunks in a local search index
+- match a question to the most relevant pieces of text
+- produce an answer grounded in the retrieved context
 
 ## Why this project was built
 
-This project was created as a practical learning exercise for understanding how retrieval-augmented generation works in a simple setting. It provides a clear way to explore how document search and answer generation can be combined.
+This project was created as a hands-on example for understanding how retrieval and generation can be combined in a practical setting. It is meant to make the core idea of RAG easier to see and experiment with.
 
 ## Project workflow
 
-1. Load documents from the dataset folder.
-2. Split the text into smaller overlapping chunks.
-3. Build a local TF-IDF index for retrieval.
-4. Match the user question with the most relevant chunks.
-5. Generate a final answer using the retrieved context.
+1. Load documents from the dataset directory.
+2. Split each document into smaller overlapping segments.
+3. Build a local TF-IDF search index.
+4. Find the chunks that best match the user question.
+5. Generate a final answer using those retrieved passages.
 
 ## Project structure
 
@@ -53,17 +53,17 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The project uses standard Python libraries for handling text and JSON data. The only extra dependency needed for PDF support is pypdf.
+The implementation uses standard Python tools for reading text and JSON files, while pypdf is the only extra package needed for PDF handling.
 
 ## Data folder
 
-The default dataset path used by the app is:
+The default dataset location used by the app is:
 
 ```text
 data/open_ragbench/pdf/arxiv/corpus
 ```
 
-The application automatically uses this folder when it is available.
+The application will use this folder automatically when it is present.
 
 ## Run the project
 
@@ -110,8 +110,8 @@ Sources:
 
 ## How the code is organized
 
-- ingest.py: loads documents and splits them into smaller chunks
-- retrieve.py: creates the local TF-IDF search index
+- ingest.py: loads documents and divides them into smaller chunks
+- retrieve.py: builds the local TF-IDF search index
 - generate.py: turns retrieved context into a readable answer
 - app.py: connects the workflow and runs the CLI
 
@@ -121,7 +121,7 @@ Sources:
 python src/app.py --help
 ```
 
-Some useful flags:
+A few helpful flags are:
 
 - --rebuild: rebuild the index
 - --top-k 5: retrieve more chunks
@@ -132,9 +132,9 @@ Some useful flags:
 
 ## Note for viva or interview
 
-This project is easy to explain because the flow is straightforward:
+A short way to describe the project is:
 
 - first find the most relevant information
 - then use that information to answer the question
 
-That is the core idea behind RAG, and this project demonstrates it in a simple and practical way.
+That is the core idea behind RAG, and this project shows it in a simple, practical form.
