@@ -19,7 +19,7 @@ NOISY_SECTION_PREFIXES = (
 
 
 def clean_text(text: str) -> str:
-    """Normalize whitespace while keeping the original wording intact."""
+    """Clean extra whitespace without changing the meaning of the text."""
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -30,6 +30,7 @@ def _iter_supported_files(input_path: Path, max_files: int | None = None) -> lis
     if input_path.is_file():
         files = [input_path] if _is_supported_document_file(input_path) else []
     else:
+        # Keep only supported document files and skip hidden folders like .git.
         files = [
             path
             for path in sorted(input_path.rglob("*"))

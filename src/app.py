@@ -37,7 +37,7 @@ def _max_files(args: argparse.Namespace) -> int | None:
     return None if args.max_files <= 0 else args.max_files
 
 
-def _source_metadata(args: argparse.Namespace, source_path: Path) -> dict[str, str | int | bool]:
+def _build_source_metadata(args: argparse.Namespace, source_path: Path) -> dict[str, str | int | bool]:
     return {
         "source_path": str(source_path.resolve()),
         "use_dataset": args.use_dataset,
@@ -49,13 +49,13 @@ def _source_metadata(args: argparse.Namespace, source_path: Path) -> dict[str, s
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Ask questions over custom documents with a simple local RAG pipeline."
+        description="Ask questions over documents using a simple local RAG workflow."
     )
     parser.add_argument(
         "--documents",
         help=(
             "Folder or file to index. Defaults to data/open_ragbench/pdf/arxiv/corpus "
-            "when that Open RAGBench dataset is present, otherwise data/."
+            "when that dataset is available."
         ),
     )
     parser.add_argument("--vector-store", default=str(DEFAULT_VECTOR_STORE), help="Folder for saved index files.")
@@ -105,7 +105,7 @@ def _build_store(args: argparse.Namespace) -> TfidfVectorStore:
     store = build_vector_store(
         chunks,
         output_dir=vector_store_path,
-        metadata=_source_metadata(args, source_path),
+        metadata=_build_source_metadata(args, source_path),
     )
     print(f"Indexed {store.size} chunks from {source_path}")
     return store
@@ -119,7 +119,7 @@ def _load_or_build_store(args: argparse.Namespace) -> TfidfVectorStore:
         return _build_store(args)
 
     store = load_vector_store(vector_store_path)
-    expected_metadata = _source_metadata(args, _selected_source_path(args))
+    expected_metadata = _build_source_metadata(args, _selected_source_path(args))
     stored_metadata = store.metadata
 
     if stored_metadata != expected_metadata:

@@ -165,7 +165,7 @@ def _extractive_answer(query: str, chunks: list[dict[str, Any]], max_sentences: 
 
 
 def generate_answer(query: str, context: list[str] | list[dict[str, Any]]) -> str:
-    """Generate a grounded answer from retrieved context snippets."""
+    """Create a grounded answer from the retrieved context."""
     chunks = _normalize_context(context)
     if not chunks:
         return "I could not find relevant document context for that question."

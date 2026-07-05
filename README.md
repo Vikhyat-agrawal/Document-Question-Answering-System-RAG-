@@ -1,21 +1,46 @@
-# Document Question Answering System (RAG)
+# Document Question Answering System using RAG
 
-This project is a simple Retrieval-Augmented Generation system for asking questions over custom documents. It now works directly with the Open RAGBench data placed inside `data/open_ragbench`.
+This project is a simple internship-style document question answering system built with Retrieval-Augmented Generation (RAG). I built it to answer questions from academic documents by first finding the most relevant parts of the text and then forming an answer from those parts.
 
-The default implementation is offline-first and beginner-friendly. It uses a small TF-IDF vector store saved to `vector_store/rag_index.pkl`, so it can run without downloading embedding or language-model weights.
+The system works offline and stays beginner-friendly. It uses a small local TF-IDF index, so it does not need heavy model downloads to run.
 
-## Project Structure
+## What this project does
+
+This project can:
+
+- read documents from the folder data/open_ragbench/pdf/arxiv/corpus
+- split long documents into smaller chunks
+- store those chunks in a local search index
+- retrieve the most relevant chunks for a question
+- generate a grounded answer with source references
+
+## Why I built it
+
+During my internship, I wanted to create a small system that could search inside documents and answer questions in a practical way. This project helped me understand the basic flow of RAG in a simple and explainable manner.
+
+## Project workflow
+
+1. Load documents from the dataset folder.
+2. Split the text into smaller overlapping chunks.
+3. Build a local TF-IDF index for retrieval.
+4. Match the user question with the most relevant chunks.
+5. Generate a final answer using the retrieved context.
+
+## Project structure
 
 ```text
-RAG_Project/
+Document Question Answering System (RAG)/
 |-- data/
-|   `-- open_ragbench/     # Hugging Face Open RAGBench dataset
+|   `-- open_ragbench/
+|       `-- pdf/
+|           `-- arxiv/
+|               `-- corpus/
 |-- src/
-|   |-- ingest.py          # Document loading and chunking
-|   |-- retrieve.py        # TF-IDF vector store and retrieval
-|   |-- generate.py        # Grounded answer generation
-|   `-- app.py             # CLI entry point
-|-- vector_store/          # Saved index artifacts
+|   |-- ingest.py
+|   |-- retrieve.py
+|   |-- generate.py
+|   `-- app.py
+|-- vector_store/
 |-- requirements.txt
 `-- README.md
 ```
@@ -28,99 +53,88 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-`pypdf` is only required for reading PDFs. Text, Markdown, and bundled JSON documents use the Python standard library.
+The project uses standard Python libraries for text and JSON files. The only extra package needed for PDF support is pypdf.
 
-## Data Folder
+## Data folder
 
-For Open RAGBench, the expected path is:
+The default dataset path used by the app is:
 
 ```text
-data/
-`-- open_ragbench/
-    `-- pdf/
-        `-- arxiv/
-            |-- corpus/
-            |   |-- 2401.01872v2.json
-            |   `-- ...
-            |-- queries.json
-            |-- answers.json
-            `-- qrels.json
+data/open_ragbench/pdf/arxiv/corpus
 ```
 
-The app automatically indexes `data/open_ragbench/pdf/arxiv/corpus` when that folder exists.
+The app automatically uses this folder when it exists.
 
-For your own custom documents, pass a folder or file with `--documents`:
+## Run the project
 
-```bash
-python src/app.py --documents data/my_notes --rebuild --query "Summarize the document"
-```
-
-## Run
-
-Index Open RAGBench documents and ask one question:
+### 1. Build the index and ask one question
 
 ```bash
 python src/app.py --rebuild --query "What is the main idea of the document?"
 ```
 
-By default, the app indexes the first 25 corpus files for a quick run. To index the full Open RAGBench corpus:
-
-```bash
-python src/app.py --rebuild --max-files 0 --query "What is the main idea of the document?"
-```
-
-Ask another question using the saved index:
+### 2. Ask another question using the saved index
 
 ```bash
 python src/app.py --query "What are the key findings?"
 ```
 
-Run interactively:
+### 3. Run the app interactively
 
 ```bash
 python src/app.py --interactive
 ```
 
-Show example Open RAGBench questions:
+### 4. See example questions from the dataset
 
 ```bash
 python src/app.py --sample-queries 5
 ```
 
-## How It Works
+## Sample input and output
 
-1. `ingest.py` loads PDFs, text files, Markdown files, or supported JSON documents.
-2. Text is split into overlapping chunks.
-3. `retrieve.py` converts chunks into normalized TF-IDF vectors and stores them locally.
-4. The user question is vectorized with the same vocabulary.
-5. The system retrieves the top matching chunks by cosine similarity.
-6. `generate.py` produces a concise grounded answer and lists the sources used.
+Example input:
 
-## Optional Local LLM Generation
-
-By default, answer generation is extractive so the project works offline. If you already have a Hugging Face seq2seq model cached locally, you can enable it:
-
-```bash
-pip install transformers torch
-set RAG_GENERATION_MODEL=google/flan-t5-small
-python src/app.py --query "Summarize the document."
+```text
+What is the main idea of the document?
 ```
 
-The code uses `local_files_only=True`, so it will not download model files automatically.
+Example output:
 
-## Useful Options
+```text
+Based on the retrieved documents, ...
+
+Sources:
+[1] document_name - source_file
+```
+
+## How the code is organized
+
+- ingest.py: loads documents and splits them into chunks
+- retrieve.py: creates the local TF-IDF search index
+- generate.py: turns retrieved context into a readable answer
+- app.py: connects everything together and runs the CLI
+
+## Useful options
 
 ```bash
 python src/app.py --help
 ```
 
-Common flags:
+Some useful flags:
 
-- `--rebuild`: rebuild the vector store
-- `--top-k 5`: retrieve more chunks
-- `--chunk-size 220`: use larger chunks
-- `--overlap 50`: use more overlap between chunks
-- `--max-files 50`: index more files from the selected folder
-- `--max-files 0`: index all available files
-- `--documents path/to/folder`: index a custom folder or file
-- `--sample-queries 5`: print example Open RAGBench questions
+- --rebuild: rebuild the index
+- --top-k 5: retrieve more chunks
+- --chunk-size 220: use larger chunks
+- --overlap 50: add more overlap between chunks
+- --max-files 0: index all available files
+- --documents path/to/folder: use your own folder or file
+
+## Note for viva/interview
+
+This project is easy to explain because the flow is simple:
+
+- first find relevant information
+- then use that information to answer the question
+
+That is the core idea of RAG, and this project shows it in a small, practical way.

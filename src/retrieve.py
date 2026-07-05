@@ -35,7 +35,7 @@ def _as_chunk(chunk: str | dict[str, Any], index: int) -> dict[str, Any]:
 
 
 class TfidfVectorStore:
-    """A small local vector store backed by normalized TF-IDF vectors."""
+    """A small local search index built with normalized TF-IDF vectors."""
 
     def __init__(
         self,
@@ -55,6 +55,7 @@ class TfidfVectorStore:
 
     @classmethod
     def build(cls, chunks: Iterable[str | dict[str, Any]]) -> "TfidfVectorStore":
+        # Convert text or chunk dictionaries into a simple list of retrieval-ready chunks.
         normalized_chunks = [_as_chunk(chunk, index) for index, chunk in enumerate(chunks)]
         term_counts = [Counter(tokenize(chunk.get("text", ""))) for chunk in normalized_chunks]
 
