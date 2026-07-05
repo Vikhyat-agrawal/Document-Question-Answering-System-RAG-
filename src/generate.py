@@ -4,8 +4,10 @@ import os
 import re
 from typing import Any
 
-from retrieve import tokenize
-
+try:
+    from .retrieve import tokenize
+except ImportError:
+    from retrieve import tokenize
 
 STOPWORDS = {
     "a",
@@ -28,152 +30,350 @@ STOPWORDS = {
     "who",
     "why",
 }
-DEFINITION_MARKERS = (" is ", " are ", " refers to ", " means ", " is defined as ")
+
+DEFINITION_PATTERNS = (
+    " is ",
+    " are ",
+    " refers to ",
+    " means ",
+    " is defined as ",
+)
 
 
-def _clean_sentence(sentence: str) -> str:
-    return re.sub(r"\s+", " ", sentence).strip()
+def clean_text(text: str) -> str:
+    """
+    Remove extra spaces and normalize text formatting.
+    """
+    return re.sub(r"\s+", " ", text).strip()
 
 
-def _split_sentences(text: str) -> list[str]:
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    cleaned = [_clean_sentence(sentence) for sentence in sentences]
-    return [sentence for sentence in cleaned if len(sentence.split()) >= 6]
+def split_into_sentences(text: str) -> list[str]:
+    """
+    Break large text into readable sentences.
+    Very short fragments are ignored.
+    """
+    raw_sentences = re.split(r"(?<=[.!?])\s+", text)
+
+    cleaned_sentences = [
+        clean_text(sentence)
+        for sentence in raw_sentences
+    ]
+
+    return [
+        sentence
+        for sentence in cleaned_sentences
+        if len(sentence.split()) >= 6
+    ]
 
 
-def _source_label(chunk: dict[str, Any], number: int) -> str:
-    source = str(chunk.get("source") or "document")
-    title = str(chunk.get("title") or "").strip()
-    details: list[str] = []
-
-    if chunk.get("page"):
-        details.append(f"page {chunk['page']}")
-    if chunk.get("section_id") is not None:
-        details.append(f"section {chunk['section_id']}")
-
-    suffix = f" ({', '.join(details)})" if details else ""
-    if title and title != _pathless_stem(source):
-        return f"[{number}] {title} - {source}{suffix}"
-    return f"[{number}] {source}{suffix}"
-
-
-def _pathless_stem(filename: str) -> str:
+def remove_extension(filename: str) -> str:
+    """
+    Return filename without extension.
+    """
     return filename.rsplit(".", 1)[0]
 
 
-def _normalize_context(context: list[str] | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    normalized: list[dict[str, Any]] = []
-    for index, chunk in enumerate(context):
-        if isinstance(chunk, dict):
-            normalized.append(chunk)
+def build_source_label(chunk: dict[str, Any], index: int) -> str:
+    """
+    Create a readable source reference for output.
+    """
+    source_name = str(chunk.get("source") or "document")
+
+    title = str(chunk.get("title") or "").strip()
+
+    metadata_parts: list[str] = []
+
+    if chunk.get("page"):
+        metadata_parts.append(f"page {chunk['page']}")
+
+    if chunk.get("section_id") is not None:
+        metadata_parts.append(f"section {chunk['section_id']}")
+
+    extra_info = (
+        f" ({', '.join(metadata_parts)})"
+        if metadata_parts
+        else ""
+    )
+
+    if title and title != remove_extension(source_name):
+        return f"[{index}] {title} - {source_name}{extra_info}"
+
+    return f"[{index}] {source_name}{extra_info}"
+
+
+def normalize_context(
+    context: list[str] | list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """
+    Ensure all retrieved chunks follow the same structure.
+    """
+    normalized_chunks: list[dict[str, Any]] = []
+
+    for item in context:
+        if isinstance(item, dict):
+            normalized_chunks.append(item)
         else:
-            normalized.append({"text": chunk, "source": "retrieved context", "score": 0.0})
-    return normalized
+            normalized_chunks.append(
+                {
+                    "text": item,
+                    "source": "retrieved context",
+                    "score": 0.0,
+                }
+            )
+
+    return normalized_chunks
 
 
-def _try_local_transformer_answer(query: str, context_text: str) -> str | None:
+def try_transformer_generation(
+    query: str,
+    context_text: str,
+) -> str | None:
+    """
+    Try generating an answer using a local transformer model.
+    Falls back gracefully if the model is unavailable.
+    """
     model_name = os.getenv("RAG_GENERATION_MODEL")
+
     if not model_name:
         return None
 
     try:
-        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+        from transformers import (
+            AutoModelForSeq2SeqLM,
+            AutoTokenizer,
+        )
+
     except ImportError:
         return None
 
     try:
-        tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=True)
-        model = AutoModelForSeq2SeqLM.from_pretrained(model_name, local_files_only=True)
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_name,
+            local_files_only=True,
+        )
+
+        model = AutoModelForSeq2SeqLM.from_pretrained(
+            model_name,
+            local_files_only=True,
+        )
+
         prompt = (
-            "Answer the question using only the context.\n\n"
+            "Answer the question using only the provided context.\n\n"
             f"Question: {query}\n\n"
             f"Context: {context_text}\n\n"
             "Answer:"
         )
-        encoded = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=1024)
-        output = model.generate(**encoded, max_new_tokens=180)
-        answer = tokenizer.decode(output[0], skip_special_tokens=True).strip()
-        return answer or None
+
+        encoded_input = tokenizer(
+            prompt,
+            return_tensors="pt",
+            truncation=True,
+            max_length=1024,
+        )
+
+        generated_output = model.generate(
+            **encoded_input,
+            max_new_tokens=180,
+        )
+
+        final_answer = tokenizer.decode(
+            generated_output[0],
+            skip_special_tokens=True,
+        ).strip()
+
+        return final_answer or None
+
     except Exception:
         return None
 
 
-def _definition_subject(query: str) -> str | None:
-    match = re.search(r"\b(?:what|who)\s+(?:is|are|was|were)\s+(.+?)\??$", query.strip(), re.I)
+def extract_definition_subject(query: str) -> str | None:
+    """
+    Extract the main subject from definition-style questions.
+    Example:
+    'What is machine learning?' -> 'machine learning'
+    """
+    match = re.search(
+        r"\b(?:what|who)\s+(?:is|are|was|were)\s+(.+?)\??$",
+        query.strip(),
+        re.I,
+    )
+
     if not match:
         return None
-    subject = re.sub(r"\b(the|a|an)\b", "", match.group(1), flags=re.I)
-    return _clean_sentence(subject).lower() or None
+
+    subject = re.sub(
+        r"\b(the|a|an)\b",
+        "",
+        match.group(1),
+        flags=re.I,
+    )
+
+    cleaned_subject = clean_text(subject).lower()
+
+    return cleaned_subject or None
 
 
-def _content_terms(text: str) -> set[str]:
-    return {term for term in tokenize(text) if term not in STOPWORDS}
+def get_content_terms(text: str) -> set[str]:
+    """
+    Extract meaningful words while ignoring stopwords.
+    """
+    return {
+        word
+        for word in tokenize(text)
+        if word not in STOPWORDS
+    }
 
 
-def _sentence_score(query: str, sentence: str, chunk_score: float) -> float:
-    query_terms = _content_terms(query)
-    sentence_terms = _content_terms(sentence)
+def calculate_sentence_score(
+    query: str,
+    sentence: str,
+    chunk_score: float,
+) -> float:
+    """
+    Assign a relevance score to a sentence.
+    """
+    query_terms = get_content_terms(query)
+    sentence_terms = get_content_terms(sentence)
+
     score = (2 * len(query_terms & sentence_terms)) + chunk_score
 
-    subject = _definition_subject(query)
-    lowered = f" {sentence.lower()} "
-    if subject and subject in lowered:
+    subject = extract_definition_subject(query)
+
+    lowered_sentence = f" {sentence.lower()} "
+
+    # Boost sentences that directly define the subject
+    if subject and subject in lowered_sentence:
         score += 4
-        subject_pattern = re.escape(subject)
-        defines_subject = re.search(
-            rf"\b{subject_pattern}\b[\w\s,()/-]{{0,100}}\b(is|are|refers to|means)\b",
-            lowered,
+
+        escaped_subject = re.escape(subject)
+
+        definition_match = re.search(
+            rf"\b{escaped_subject}\b[\w\s,()/-]{{0,100}}"
+            rf"\b(is|are|refers to|means)\b",
+            lowered_sentence,
         )
-        if defines_subject:
+
+        if definition_match:
             score += 4
-    if lowered.strip().startswith(("unlike ", "however ", "although ")):
+
+    if lowered_sentence.strip().startswith(
+        ("unlike ", "however ", "although ")
+    ):
         score -= 1
 
     return score
 
 
-def _extractive_answer(query: str, chunks: list[dict[str, Any]], max_sentences: int = 4) -> str:
-    candidates: list[tuple[float, int, str]] = []
+def build_extractive_answer(
+    query: str,
+    chunks: list[dict[str, Any]],
+    max_sentences: int = 4,
+) -> str:
+    """
+    Create an answer by selecting the most relevant sentences.
+    """
+    ranked_sentences: list[tuple[float, int, str]] = []
 
-    for chunk_number, chunk in enumerate(chunks, start=1):
+    for chunk_index, chunk in enumerate(chunks, start=1):
+
         chunk_score = float(chunk.get("score") or 0.0)
-        sentences = _split_sentences(chunk.get("text", ""))
+
+        sentences = split_into_sentences(
+            chunk.get("text", "")
+        )
+
         if not sentences and chunk.get("text"):
-            sentences = [_clean_sentence(chunk["text"])[:500]]
+            sentences = [
+                clean_text(chunk["text"])[:500]
+            ]
 
         for sentence in sentences:
-            score = _sentence_score(query, sentence, chunk_score)
-            candidates.append((score, chunk_number, sentence))
+            relevance = calculate_sentence_score(
+                query,
+                sentence,
+                chunk_score,
+            )
 
-    if not candidates:
-        return "I could not find enough relevant context in the indexed documents to answer that."
+            ranked_sentences.append(
+                (relevance, chunk_index, sentence)
+            )
 
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    selected: list[str] = []
+    if not ranked_sentences:
+        return (
+            "I could not find enough relevant information "
+            "inside the indexed documents."
+        )
+
+    ranked_sentences.sort(
+        key=lambda item: item[0],
+        reverse=True,
+    )
+
+    selected_sentences: list[str] = []
     seen_sentences: set[str] = set()
 
-    for _, chunk_number, sentence in candidates:
-        lowered = sentence.lower()
-        if lowered in seen_sentences:
+    for _, chunk_index, sentence in ranked_sentences:
+
+        normalized_sentence = sentence.lower()
+
+        if normalized_sentence in seen_sentences:
             continue
-        selected.append(f"{sentence} [{chunk_number}]")
-        seen_sentences.add(lowered)
-        if len(selected) == max_sentences:
+
+        selected_sentences.append(
+            f"{sentence} [{chunk_index}]"
+        )
+
+        seen_sentences.add(normalized_sentence)
+
+        if len(selected_sentences) >= max_sentences:
             break
 
-    return "Based on the retrieved documents, " + " ".join(selected)
+    return (
+        "Based on the retrieved documents, "
+        + " ".join(selected_sentences)
+    )
 
 
-def generate_answer(query: str, context: list[str] | list[dict[str, Any]]) -> str:
-    """Create a grounded answer from the retrieved context."""
-    chunks = _normalize_context(context)
+def generate_answer(
+    query: str,
+    context: list[str] | list[dict[str, Any]],
+) -> str:
+    """
+    Generate a grounded answer from retrieved context chunks.
+    """
+    chunks = normalize_context(context)
+
     if not chunks:
-        return "I could not find relevant document context for that question."
+        return (
+            "I could not find relevant context "
+            "for the given question."
+        )
 
-    context_text = "\n\n".join(chunk.get("text", "") for chunk in chunks)
-    answer = _try_local_transformer_answer(query, context_text)
+    combined_context = "\n\n".join(
+        chunk.get("text", "")
+        for chunk in chunks
+    )
+
+    # Try transformer generation first
+    answer = try_transformer_generation(
+        query,
+        combined_context,
+    )
+
+    # Fallback to extractive summarization
     if answer is None:
-        answer = _extractive_answer(query, chunks)
+        answer = build_extractive_answer(
+            query,
+            chunks,
+        )
 
-    source_lines = [_source_label(chunk, number) for number, chunk in enumerate(chunks, start=1)]
-    return f"{answer}\n\nSources:\n" + "\n".join(source_lines)
+    source_references = [
+        build_source_label(chunk, idx)
+        for idx, chunk in enumerate(chunks, start=1)
+    ]
+
+    return (
+        f"{answer}\n\nSources:\n"
+        + "\n".join(source_references)
+    )

@@ -4,186 +4,315 @@ import argparse
 import json
 from pathlib import Path
 
-from generate import generate_answer
-from ingest import count_supported_files, ingest_documents
-from retrieve import RAG_INDEX_FILENAME, TfidfVectorStore, build_vector_store, load_vector_store
-
+try:
+    from .generate import generate_answer
+    from .ingest import ingest_documents, count_supported_files
+    from .retrieve import (
+        RAG_INDEX_FILENAME,
+        TfidfVectorStore,
+        build_vector_store,
+        load_vector_store,
+    )
+except ImportError:
+    from generate import generate_answer
+    from ingest import ingest_documents, count_supported_files
+    from retrieve import (
+        RAG_INDEX_FILENAME,
+        TfidfVectorStore,
+        build_vector_store,
+        load_vector_store,
+    )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DOCUMENTS_DIR = PROJECT_ROOT / "data"
-DATA_OPEN_RAGBENCH_ROOT = DEFAULT_DOCUMENTS_DIR / "open_ragbench"
-DATA_OPEN_RAGBENCH_CORPUS = DATA_OPEN_RAGBENCH_ROOT / "pdf" / "arxiv" / "corpus"
-DATA_OPEN_RAGBENCH_QUERIES = DATA_OPEN_RAGBENCH_ROOT / "pdf" / "arxiv" / "queries.json"
-LEGACY_DATASET_CORPUS = PROJECT_ROOT / "dataset" / "open_ragbench" / "pdf" / "arxiv" / "corpus"
-DEFAULT_VECTOR_STORE = PROJECT_ROOT / "vector_store"
+
+DATA_DIR = PROJECT_ROOT / "data"
+VECTOR_STORE_DIR = PROJECT_ROOT / "vector_store"
+
+OPEN_RAGBENCH_ROOT = DATA_DIR / "open_ragbench"
+OPEN_RAGBENCH_CORPUS = OPEN_RAGBENCH_ROOT / "pdf" / "arxiv" / "corpus"
+OPEN_RAGBENCH_QUERIES = OPEN_RAGBENCH_ROOT / "pdf" / "arxiv" / "queries.json"
+
+LEGACY_CORPUS = (
+    PROJECT_ROOT / "dataset" / "open_ragbench" / "pdf" / "arxiv" / "corpus"
+)
 
 
-def _resolve_path(path: str | Path) -> Path:
-    candidate = Path(path)
-    return candidate if candidate.is_absolute() else PROJECT_ROOT / candidate
+def resolve_path(path_value: str | Path) -> Path:
+    """
+    Convert relative paths into absolute project paths.
+    """
+    path = Path(path_value)
+    return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-def _selected_source_path(args: argparse.Namespace) -> Path:
+def get_source_directory(args: argparse.Namespace) -> Path:
+    """
+    Decide which document source should be indexed.
+    Priority:
+    1. User-provided path
+    2. Legacy dataset
+    3. Default Open RAGBench dataset
+    4. Generic data folder
+    """
     if args.documents:
-        return _resolve_path(args.documents)
-    if args.use_dataset and LEGACY_DATASET_CORPUS.exists():
-        return LEGACY_DATASET_CORPUS
-    if DATA_OPEN_RAGBENCH_CORPUS.exists():
-        return DATA_OPEN_RAGBENCH_CORPUS
-    return DEFAULT_DOCUMENTS_DIR
+        return resolve_path(args.documents)
+
+    if args.use_dataset and LEGACY_CORPUS.exists():
+        return LEGACY_CORPUS
+
+    if OPEN_RAGBENCH_CORPUS.exists():
+        return OPEN_RAGBENCH_CORPUS
+
+    return DATA_DIR
 
 
-def _max_files(args: argparse.Namespace) -> int | None:
+def get_file_limit(args: argparse.Namespace) -> int | None:
+    """
+    Returns None when all files should be indexed.
+    """
     return None if args.max_files <= 0 else args.max_files
 
 
-def _build_source_metadata(args: argparse.Namespace, source_path: Path) -> dict[str, str | int | bool]:
+def create_metadata(args: argparse.Namespace, source_dir: Path) -> dict:
+    """
+    Store configuration details used during indexing.
+    This helps detect when the index becomes outdated.
+    """
     return {
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_dir.resolve()),
         "use_dataset": args.use_dataset,
         "chunk_size": args.chunk_size,
         "overlap": args.overlap,
-        "max_files": _max_files(args) or 0,
+        "max_files": get_file_limit(args) or 0,
     }
 
 
-def parse_args() -> argparse.Namespace:
+def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Ask questions over documents using a simple local RAG workflow."
+        description="Simple local RAG application for querying documents."
     )
+
     parser.add_argument(
         "--documents",
         help=(
-            "Folder or file to index. Defaults to data/open_ragbench/pdf/arxiv/corpus "
-            "when that dataset is available."
+            "Path to a document or folder to index. "
+            "Defaults to the Open RAGBench corpus if available."
         ),
     )
-    parser.add_argument("--vector-store", default=str(DEFAULT_VECTOR_STORE), help="Folder for saved index files.")
-    parser.add_argument("--query", help="Question to answer. If omitted, the app prompts for one.")
-    parser.add_argument("--top-k", type=int, default=4, help="Number of chunks to retrieve.")
-    parser.add_argument("--chunk-size", type=int, default=180, help="Chunk size in words.")
-    parser.add_argument("--overlap", type=int, default=40, help="Chunk overlap in words.")
+
+    parser.add_argument(
+        "--vector-store",
+        default=str(VECTOR_STORE_DIR),
+        help="Directory where vector index files are stored.",
+    )
+
+    parser.add_argument(
+        "--query",
+        help="Question to ask the RAG system.",
+    )
+
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=4,
+        help="Number of relevant chunks to retrieve.",
+    )
+
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=180,
+        help="Size of each text chunk in words.",
+    )
+
+    parser.add_argument(
+        "--overlap",
+        type=int,
+        default=40,
+        help="Word overlap between chunks.",
+    )
+
     parser.add_argument(
         "--max-files",
         type=int,
         default=25,
-        help="Maximum files to index. Use 0 to index every available file.",
+        help="Maximum number of files to process. Use 0 for all files.",
     )
-    parser.add_argument("--rebuild", action="store_true", help="Rebuild the vector store.")
+
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Force rebuilding the vector database.",
+    )
+
     parser.add_argument(
         "--use-dataset",
         action="store_true",
-        help="Index the legacy bundled Open RAGBench corpus from dataset/ if present.",
+        help="Use the older bundled Open RAGBench dataset if available.",
     )
+
     parser.add_argument(
         "--sample-queries",
         type=int,
         default=0,
-        help="Print this many sample questions from data/open_ragbench and exit.",
+        help="Display sample dataset questions and exit.",
     )
-    parser.add_argument("--interactive", action="store_true", help="Keep asking questions until exit.")
+
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Keep asking questions until manually exited.",
+    )
+
     return parser.parse_args()
 
 
-def _build_store(args: argparse.Namespace) -> TfidfVectorStore:
-    source_path = _selected_source_path(args)
+def build_store(args: argparse.Namespace) -> TfidfVectorStore:
+    """
+    Read documents, create chunks,
+    and build a TF-IDF vector store.
+    """
+    source_dir = get_source_directory(args)
 
     chunks = ingest_documents(
-        source_path,
+        source_dir,
         chunk_size=args.chunk_size,
         overlap=args.overlap,
-        max_files=_max_files(args),
+        max_files=get_file_limit(args),
     )
 
     if not chunks:
         raise SystemExit(
-            "No documents were indexed. Put Open RAGBench at "
-            "data/open_ragbench/pdf/arxiv/corpus, or pass --documents path/to/your/files."
+            "No documents were found for indexing.\n"
+            "Add files to data/open_ragbench/pdf/arxiv/corpus "
+            "or use --documents to specify a custom location."
         )
 
-    vector_store_path = _resolve_path(args.vector_store)
-    store = build_vector_store(
+    store_path = resolve_path(args.vector_store)
+
+    vector_store = build_vector_store(
         chunks,
-        output_dir=vector_store_path,
-        metadata=_build_source_metadata(args, source_path),
+        output_dir=store_path,
+        metadata=create_metadata(args, source_dir),
     )
-    print(f"Indexed {store.size} chunks from {source_path}")
+
+    print(f"Indexed {vector_store.size} chunks from:\n{source_dir}")
+
+    return vector_store
+
+
+def load_or_create_store(args: argparse.Namespace) -> TfidfVectorStore:
+    """
+    Load an existing vector store if possible.
+    Otherwise rebuild it automatically.
+    """
+    store_path = resolve_path(args.vector_store)
+    index_file = store_path / RAG_INDEX_FILENAME
+
+    if args.rebuild or not index_file.exists():
+        return build_store(args)
+
+    store = load_vector_store(store_path)
+
+    expected_metadata = create_metadata(
+        args,
+        get_source_directory(args),
+    )
+
+    if store.metadata != expected_metadata:
+        print(
+            "Existing vector store settings do not match current configuration."
+        )
+        print("Rebuilding vector store...\n")
+
+        return build_store(args)
+
+    print(f"Loaded {store.size} indexed chunks.")
+
     return store
 
 
-def _load_or_build_store(args: argparse.Namespace) -> TfidfVectorStore:
-    vector_store_path = _resolve_path(args.vector_store)
-    index_path = vector_store_path / RAG_INDEX_FILENAME
+def answer_query(
+    store: TfidfVectorStore,
+    query: str,
+    top_k: int,
+) -> None:
+    """
+    Retrieve relevant chunks and generate a response.
+    """
+    retrieved_chunks = store.search(query, top_k=top_k)
 
-    if args.rebuild or not index_path.exists():
-        return _build_store(args)
+    response = generate_answer(query, retrieved_chunks)
 
-    store = load_vector_store(vector_store_path)
-    expected_metadata = _build_source_metadata(args, _selected_source_path(args))
-    stored_metadata = store.metadata
-
-    if stored_metadata != expected_metadata:
-        print("Saved index was built for different documents/settings. Rebuilding the vector store.")
-        return _build_store(args)
-
-    print(f"Loaded {store.size} indexed chunks from {index_path}")
-    return store
+    print("\n")
+    print(response)
+    print("\n")
 
 
-def _answer_once(store: TfidfVectorStore, query: str, top_k: int) -> None:
-    results = store.search(query, top_k=top_k)
-    answer = generate_answer(query, results)
-    print()
-    print(answer)
-    print()
+def show_sample_queries(limit: int) -> None:
+    """
+    Print a few sample questions from the dataset.
+    """
+    if not OPEN_RAGBENCH_QUERIES.exists():
+        raise SystemExit(
+            "queries.json could not be found in the Open RAGBench dataset."
+        )
 
-
-def _print_sample_queries(limit: int) -> None:
-    if not DATA_OPEN_RAGBENCH_QUERIES.exists():
-        raise SystemExit("No Open RAGBench queries.json found in data/open_ragbench/pdf/arxiv/.")
-
-    with DATA_OPEN_RAGBENCH_QUERIES.open("r", encoding="utf-8") as file:
+    with OPEN_RAGBENCH_QUERIES.open("r", encoding="utf-8") as file:
         queries = json.load(file)
 
-    for index, payload in enumerate(queries.values(), start=1):
-        if index > limit:
+    for idx, item in enumerate(queries.values(), start=1):
+        if idx > limit:
             break
-        query = payload.get("query") if isinstance(payload, dict) else None
-        if query:
-            print(f"{index}. {query}")
+
+        question = item.get("query") if isinstance(item, dict) else None
+
+        if question:
+            print(f"{idx}. {question}")
 
 
 def main() -> None:
-    args = parse_args()
+    args = parse_arguments()
+
     if args.sample_queries > 0:
-        _print_sample_queries(args.sample_queries)
+        show_sample_queries(args.sample_queries)
         return
 
-    source_path = _selected_source_path(args)
-    if args.rebuild:
-        available_files = count_supported_files(source_path)
-        selected_files = available_files if _max_files(args) is None else min(available_files, args.max_files)
-        print(f"Indexing source: {source_path}")
-        print(f"Files available: {available_files}")
-        print(f"Files selected: {selected_files}")
+    source_dir = get_source_directory(args)
 
-    store = _load_or_build_store(args)
+    if args.rebuild:
+        total_files = count_supported_files(source_dir)
+
+        chosen_files = (
+            total_files
+            if get_file_limit(args) is None
+            else min(total_files, args.max_files)
+        )
+
+        print(f"Source directory : {source_dir}")
+        print(f"Files detected   : {total_files}")
+        print(f"Files selected   : {chosen_files}\n")
+
+    store = load_or_create_store(args)
 
     if args.query:
-        _answer_once(store, args.query, args.top_k)
+        answer_query(store, args.query, args.top_k)
         return
 
     while True:
         try:
-            query = input("Ask a question (or press Enter to exit): ").strip()
+            user_query = input(
+                "Ask something (press Enter to quit): "
+            ).strip()
+
         except (EOFError, KeyboardInterrupt):
             print()
             return
 
-        if not query:
+        if not user_query:
             return
 
-        _answer_once(store, query, args.top_k)
+        answer_query(store, user_query, args.top_k)
 
         if not args.interactive:
             return

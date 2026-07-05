@@ -5,10 +5,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+SUPPORTED_FILE_TYPES = {
+    ".txt",
+    ".md",
+    ".pdf",
+    ".json",
+}
 
-SUPPORTED_EXTENSIONS = {".txt", ".md", ".pdf", ".json"}
-OPEN_RAGBENCH_METADATA_FILES = {"answers.json", "pdf_urls.json", "qrels.json", "queries.json"}
-NOISY_SECTION_PREFIXES = (
+
+IGNORED_METADATA_FILES = {
+    "answers.json",
+    "pdf_urls.json",
+    "qrels.json",
+    "queries.json",
+}
+
+
+NOISY_SECTION_HEADERS = (
     "# references",
     "## references",
     "references",
@@ -19,41 +32,76 @@ NOISY_SECTION_PREFIXES = (
 
 
 def clean_text(text: str) -> str:
-    """Clean extra whitespace without changing the meaning of the text."""
+    """
+    Normalize whitespace while preserving meaning.
+    """
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _iter_supported_files(input_path: Path, max_files: int | None = None) -> list[Path]:
+def is_supported_document(path: Path) -> bool:
+    """
+    Check whether a file should be processed.
+    """
+    if path.suffix.lower() not in SUPPORTED_FILE_TYPES:
+        return False
+
+    if path.name in IGNORED_METADATA_FILES:
+        return False
+
+   
+    if any(part.startswith(".") for part in path.parts):
+        return False
+
+    
+    if "__pycache__" in path.parts:
+        return False
+
+    return True
+
+
+def collect_supported_files(
+    input_path: Path,
+    max_files: int | None = None,
+) -> list[Path]:
+    """
+    Gather all supported files from a directory.
+    """
     if not input_path.exists():
         return []
 
     if input_path.is_file():
-        files = [input_path] if _is_supported_document_file(input_path) else []
+        files = (
+            [input_path]
+            if is_supported_document(input_path)
+            else []
+        )
+
     else:
-        # Keep only supported document files and skip hidden folders like .git.
         files = [
-            path
-            for path in sorted(input_path.rglob("*"))
-            if path.is_file() and _is_supported_document_file(path)
+            file_path
+            for file_path in sorted(input_path.rglob("*"))
+            if file_path.is_file()
+            and is_supported_document(file_path)
         ]
 
-    return files[:max_files] if max_files is not None else files
+    return (
+        files[:max_files]
+        if max_files is not None
+        else files
+    )
 
 
-def _is_supported_document_file(path: Path) -> bool:
-    if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
-        return False
-    if path.name in OPEN_RAGBENCH_METADATA_FILES:
-        return False
-    if any(part.startswith(".") for part in path.parts):
-        return False
-    if any(part == "__pycache__" for part in path.parts):
-        return False
-    return True
+def read_text_document(path: Path) -> list[dict[str, Any]]:
+    """
+    Load plain text or markdown documents.
+    """
+    text = clean_text(
+        path.read_text(
+            encoding="utf-8",
+            errors="ignore",
+        )
+    )
 
-
-def _read_text_file(path: Path) -> list[dict[str, Any]]:
-    text = clean_text(path.read_text(encoding="utf-8", errors="ignore"))
     if not text:
         return []
 
@@ -67,23 +115,33 @@ def _read_text_file(path: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _read_pdf_file(path: Path) -> list[dict[str, Any]]:
+def read_pdf_document(path: Path) -> list[dict[str, Any]]:
+    """
+    Extract text page-by-page from PDF files.
+    """
     try:
         from pypdf import PdfReader
-    except ImportError as exc:
-        raise RuntimeError(
-            "PDF support requires pypdf. Install dependencies with: pip install -r requirements.txt"
-        ) from exc
 
-    documents: list[dict[str, Any]] = []
+    except ImportError as error:
+        raise RuntimeError(
+            "PDF support requires pypdf.\n"
+            "Install it using: pip install -r requirements.txt"
+        ) from error
+
+    extracted_documents: list[dict[str, Any]] = []
+
     reader = PdfReader(str(path))
 
-    for page_number, page in enumerate(reader.pages, start=1):
+    for page_number, page in enumerate(
+        reader.pages,
+        start=1,
+    ):
         text = clean_text(page.extract_text() or "")
+
         if not text:
             continue
 
-        documents.append(
+        extracted_documents.append(
             {
                 "text": text,
                 "source": path.name,
@@ -93,23 +151,53 @@ def _read_pdf_file(path: Path) -> list[dict[str, Any]]:
             }
         )
 
-    return documents
+    return extracted_documents
 
 
-def _json_text_records(payload: Any, path: Path) -> list[dict[str, Any]]:
+def is_noisy_section(text: str) -> bool:
+    """
+    Detect sections that are usually irrelevant for retrieval.
+    """
+    lowered = text.lstrip().lower()
+
+    return lowered.startswith(
+        NOISY_SECTION_HEADERS
+    )
+
+
+def extract_json_records(
+    payload: Any,
+    path: Path,
+) -> list[dict[str, Any]]:
+    """
+    Convert JSON content into normalized text records.
+    """
     records: list[dict[str, Any]] = []
 
-    if isinstance(payload, dict) and isinstance(payload.get("sections"), list):
+    if (
+        isinstance(payload, dict)
+        and isinstance(payload.get("sections"), list)
+    ):
         title = str(payload.get("title") or path.stem)
-        document_id = payload.get("id") or path.stem
+
+        document_id = (
+            payload.get("id")
+            or path.stem
+        )
+
         authors = payload.get("authors") or []
         categories = payload.get("categories") or []
 
         for section in payload["sections"]:
+
             if not isinstance(section, dict):
                 continue
-            text = clean_text(str(section.get("text") or ""))
-            if not text or _is_noisy_section(text):
+
+            text = clean_text(
+                str(section.get("text") or "")
+            )
+
+            if not text or is_noisy_section(text):
                 continue
 
             records.append(
@@ -121,129 +209,247 @@ def _json_text_records(payload: Any, path: Path) -> list[dict[str, Any]]:
                     "document_id": document_id,
                     "authors": authors,
                     "categories": categories,
-                    "section_id": section.get("section_id"),
+                    "section_id": section.get(
+                        "section_id"
+                    ),
                 }
             )
 
         return records
 
+    
     if isinstance(payload, dict):
-        for field in ("text", "content", "body", "abstract"):
-            text = clean_text(str(payload.get(field) or ""))
-            if text:
+
+        for field in (
+            "text",
+            "content",
+            "body",
+            "abstract",
+        ):
+            text = clean_text(
+                str(payload.get(field) or "")
+            )
+
+            if not text:
+                continue
+
+            records.append(
+                {
+                    "text": text,
+                    "source": path.name,
+                    "path": str(path),
+                    "title": str(
+                        payload.get("title")
+                        or path.stem
+                    ),
+                    "document_id": (
+                        payload.get("id")
+                        or path.stem
+                    ),
+                }
+            )
+
+            break
+
+        return records
+
+    
+    if isinstance(payload, list):
+
+        for index, item in enumerate(payload):
+
+            if not isinstance(item, dict):
+                continue
+
+            for field in (
+                "text",
+                "content",
+                "body",
+                "abstract",
+            ):
+                text = clean_text(
+                    str(item.get(field) or "")
+                )
+
+                if not text:
+                    continue
+
                 records.append(
                     {
                         "text": text,
                         "source": path.name,
                         "path": str(path),
-                        "title": str(payload.get("title") or path.stem),
-                        "document_id": payload.get("id") or path.stem,
+                        "title": str(
+                            item.get("title")
+                            or path.stem
+                        ),
+                        "document_id": (
+                            item.get("id")
+                            or f"{path.stem}-{index}"
+                        ),
                     }
                 )
-                break
-        return records
 
-    if isinstance(payload, list):
-        for index, item in enumerate(payload):
-            if not isinstance(item, dict):
-                continue
-            for field in ("text", "content", "body", "abstract"):
-                text = clean_text(str(item.get(field) or ""))
-                if text:
-                    records.append(
-                        {
-                            "text": text,
-                            "source": path.name,
-                            "path": str(path),
-                            "title": str(item.get("title") or path.stem),
-                            "document_id": item.get("id") or f"{path.stem}-{index}",
-                        }
-                    )
-                    break
+                break
 
     return records
 
 
-def _is_noisy_section(text: str) -> bool:
-    lowered = text.lstrip().lower()
-    return lowered.startswith(NOISY_SECTION_PREFIXES)
-
-
-def _read_json_file(path: Path) -> list[dict[str, Any]]:
-    with path.open("r", encoding="utf-8") as file:
+def read_json_document(
+    path: Path,
+) -> list[dict[str, Any]]:
+    """
+    Read and process JSON files.
+    """
+    with path.open(
+        "r",
+        encoding="utf-8",
+    ) as file:
         payload = json.load(file)
-    return _json_text_records(payload, path)
+
+    return extract_json_records(
+        payload,
+        path,
+    )
 
 
-def load_documents(input_path: str | Path, max_files: int | None = None) -> list[dict[str, Any]]:
-    """Load supported documents into text records with source metadata."""
+def load_documents(
+    input_path: str | Path,
+    max_files: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Load all supported documents and convert them
+    into normalized text records.
+    """
     path = Path(input_path)
-    documents: list[dict[str, Any]] = []
 
-    for file_path in _iter_supported_files(path, max_files=max_files):
+    loaded_documents: list[dict[str, Any]] = []
+
+    for file_path in collect_supported_files(
+        path,
+        max_files=max_files,
+    ):
         suffix = file_path.suffix.lower()
 
         if suffix in {".txt", ".md"}:
-            documents.extend(_read_text_file(file_path))
+            loaded_documents.extend(
+                read_text_document(file_path)
+            )
+
         elif suffix == ".pdf":
-            documents.extend(_read_pdf_file(file_path))
+            loaded_documents.extend(
+                read_pdf_document(file_path)
+            )
+
         elif suffix == ".json":
-            documents.extend(_read_json_file(file_path))
+            loaded_documents.extend(
+                read_json_document(file_path)
+            )
 
-    return documents
-
-
-def count_supported_files(input_path: str | Path) -> int:
-    """Count indexable files without loading their contents."""
-    return len(_iter_supported_files(Path(input_path)))
+    return loaded_documents
 
 
-def chunk_text(text: str, chunk_size: int = 180, overlap: int = 40) -> list[str]:
-    """Split text into overlapping word chunks."""
+def count_supported_files(
+    input_path: str | Path,
+) -> int:
+    """
+    Count indexable files without loading content.
+    """
+    return len(
+        collect_supported_files(
+            Path(input_path)
+        )
+    )
+
+
+def chunk_text(
+    text: str,
+    chunk_size: int = 180,
+    overlap: int = 40,
+) -> list[str]:
+    """
+    Split text into overlapping chunks.
+    """
     if chunk_size <= 0:
-        raise ValueError("chunk_size must be positive")
+        raise ValueError(
+            "chunk_size must be greater than zero"
+        )
+
     if overlap < 0:
-        raise ValueError("overlap cannot be negative")
+        raise ValueError(
+            "overlap cannot be negative"
+        )
+
     if overlap >= chunk_size:
-        raise ValueError("overlap must be smaller than chunk_size")
+        raise ValueError(
+            "overlap must be smaller than chunk_size"
+        )
 
     words = text.split()
+
     if not words:
         return []
 
     chunks: list[str] = []
-    start = 0
-    step = chunk_size - overlap
 
-    while start < len(words):
-        end = start + chunk_size
-        chunks.append(" ".join(words[start:end]))
-        start += step
+    current_index = 0
+
+    step_size = chunk_size - overlap
+
+    while current_index < len(words):
+
+        end_index = current_index + chunk_size
+
+        chunk = " ".join(
+            words[current_index:end_index]
+        )
+
+        chunks.append(chunk)
+
+        current_index += step_size
 
     return chunks
 
 
 def chunk_documents(
-    documents: list[dict[str, Any]], chunk_size: int = 180, overlap: int = 40
+    documents: list[dict[str, Any]],
+    chunk_size: int = 180,
+    overlap: int = 40,
 ) -> list[dict[str, Any]]:
-    chunks: list[dict[str, Any]] = []
+    """
+    Convert full documents into retrieval-ready chunks.
+    """
+    all_chunks: list[dict[str, Any]] = []
 
-    for document_index, document in enumerate(documents):
-        text_chunks = chunk_text(document["text"], chunk_size=chunk_size, overlap=overlap)
+    for document_index, document in enumerate(
+        documents
+    ):
+        text_chunks = chunk_text(
+            document["text"],
+            chunk_size=chunk_size,
+            overlap=overlap,
+        )
 
-        for chunk_index, text in enumerate(text_chunks):
-            metadata = {key: value for key, value in document.items() if key != "text"}
-            chunks.append(
+        for chunk_index, chunk_text_value in enumerate(
+            text_chunks
+        ):
+            metadata = {
+                key: value
+                for key, value in document.items()
+                if key != "text"
+            }
+
+            all_chunks.append(
                 {
                     **metadata,
-                    "id": f"chunk-{len(chunks)}",
+                    "id": f"chunk-{len(all_chunks)}",
                     "document_index": document_index,
                     "chunk_index": chunk_index,
-                    "text": text,
+                    "text": chunk_text_value,
                 }
             )
 
-    return chunks
+    return all_chunks
 
 
 def ingest_documents(
@@ -252,6 +458,17 @@ def ingest_documents(
     overlap: int = 40,
     max_files: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Load documents and return retrieval-ready chunks."""
-    documents = load_documents(input_path, max_files=max_files)
-    return chunk_documents(documents, chunk_size=chunk_size, overlap=overlap)
+    """
+    Full ingestion pipeline:
+    load documents -> split into chunks.
+    """
+    documents = load_documents(
+        input_path,
+        max_files=max_files,
+    )
+
+    return chunk_documents(
+        documents,
+        chunk_size=chunk_size,
+        overlap=overlap,
+    )

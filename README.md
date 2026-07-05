@@ -1,22 +1,22 @@
 # Document Question Answering System using RAG
 
-This project is a simple internship-style document question answering system built with Retrieval-Augmented Generation (RAG). I built it to answer questions from academic documents by first finding the most relevant parts of the text and then forming an answer from those parts.
+This project is a compact example of a document question answering system built with Retrieval-Augmented Generation (RAG). It searches through academic documents, pulls out the most relevant passages, and uses that context to produce a response.
 
-The system works offline and stays beginner-friendly. It uses a small local TF-IDF index, so it does not need heavy model downloads to run.
+The workflow is designed to stay lightweight and fully offline. Instead of depending on large external services, it uses a local TF-IDF index, which keeps the setup simple and easy to run.
 
 ## What this project does
 
 This project can:
 
 - read documents from the folder data/open_ragbench/pdf/arxiv/corpus
-- split long documents into smaller chunks
-- store those chunks in a local search index
-- retrieve the most relevant chunks for a question
-- generate a grounded answer with source references
+- break long documents into smaller overlapping segments
+- store those segments in a local search index
+- find the most relevant pieces of text for a question
+- generate answers that are grounded in the retrieved content
 
-## Why I built it
+## Why this project was built
 
-During my internship, I wanted to create a small system that could search inside documents and answer questions in a practical way. This project helped me understand the basic flow of RAG in a simple and explainable manner.
+This project was created as a practical learning exercise for understanding how retrieval-augmented generation works in a simple setting. It provides a clear way to explore how document search and answer generation can be combined.
 
 ## Project workflow
 
@@ -53,7 +53,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The project uses standard Python libraries for text and JSON files. The only extra package needed for PDF support is pypdf.
+The project uses standard Python libraries for handling text and JSON data. The only extra dependency needed for PDF support is pypdf.
 
 ## Data folder
 
@@ -63,7 +63,7 @@ The default dataset path used by the app is:
 data/open_ragbench/pdf/arxiv/corpus
 ```
 
-The app automatically uses this folder when it exists.
+The application automatically uses this folder when it is available.
 
 ## Run the project
 
@@ -110,10 +110,10 @@ Sources:
 
 ## How the code is organized
 
-- ingest.py: loads documents and splits them into chunks
+- ingest.py: loads documents and splits them into smaller chunks
 - retrieve.py: creates the local TF-IDF search index
 - generate.py: turns retrieved context into a readable answer
-- app.py: connects everything together and runs the CLI
+- app.py: connects the workflow and runs the CLI
 
 ## Useful options
 
@@ -130,11 +130,11 @@ Some useful flags:
 - --max-files 0: index all available files
 - --documents path/to/folder: use your own folder or file
 
-## Note for viva/interview
+## Note for viva or interview
 
-This project is easy to explain because the flow is simple:
+This project is easy to explain because the flow is straightforward:
 
-- first find relevant information
+- first find the most relevant information
 - then use that information to answer the question
 
-That is the core idea of RAG, and this project shows it in a small, practical way.
+That is the core idea behind RAG, and this project demonstrates it in a simple and practical way.
